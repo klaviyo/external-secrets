@@ -25,6 +25,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials/endpointcreds"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/golang-jwt/jwt/v5"
 	authaws "github.com/hashicorp/vault/api/auth/aws"
@@ -183,11 +184,9 @@ func (c *client) getControllerPodCredentials(ctx context.Context, region string,
 
 	// Check for Pod Identity environment variables.
 	podIdentityURI := os.Getenv(vaultiamauth.AWSContainerCredentialsFullURIEnvVar)
-
 	if podIdentityURI != "" {
 		logger.V(1).Info("using Pod Identity for authentication")
-		// Return nil to let AWS SDK v2 container credential provider handle Pod Identity automatically
-		return nil, nil
+		return c.getCredsFromPodIdentity(podIdentityURI)
 	}
 
 	// No IRSA or Pod Identity found.
@@ -245,4 +244,19 @@ func (c *client) getCredsFromIRSAToken(ctx context.Context, tokenFile, region st
 	}
 
 	return vaultiamauth.CredsFromControllerServiceAccount(ctx, sa, ns, region, k, jwtProvider)
+}
+
+func (c *client) getCredsFromPodIdentity(uri string) (aws.CredentialsProvider, error) {
+	return endpointcreds.New(uri, func(options *endpointcreds.Options) {
+		authFilePath := os.Getenv(vaultiamauth.AWSContainerAuthorizationTokenFileEnvVar)
+		if authFilePath != "" {
+			options.AuthorizationTokenProvider = endpointcreds.TokenProviderFunc(func() (string, error) {
+				contents, err := os.ReadFile(filepath.Clean(authFilePath))
+				if err != nil {
+					return "", fmt.Errorf("failed to read authorization token from %v: %w", authFilePath, err)
+				}
+				return string(contents), nil
+			})
+		}
+	}), nil
 }

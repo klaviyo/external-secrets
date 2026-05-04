@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/credentials/endpointcreds"
 	"github.com/google/go-cmp/cmp"
 	vault "github.com/hashicorp/vault/api"
 	corev1 "k8s.io/api/core/v1"
@@ -771,12 +772,27 @@ func TestGetControllerPodCredentials(t *testing.T) {
 
 		creds, err := client.getControllerPodCredentials(ctx, region, kube, nil)
 
-		// Should succeed and return nil (indicating AWS SDK should handle it)
 		if err != nil {
 			t.Errorf("Expected no error, got: %v", err)
 		}
-		if creds != nil {
-			t.Errorf("Expected nil credentials for Pod Identity, got: %v", creds)
+		if _, ok := creds.(*endpointcreds.Provider); !ok {
+			t.Errorf("Expected *endpointcreds.Provider, got: %T", creds)
+		}
+	})
+
+	// static AWS_* env vars must not divert Pod Identity to the SDK default chain.
+	t.Run("PodIdentityWithStaticEnvVarsPoisoning", func(t *testing.T) {
+		t.Setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", "http://169.254.170.23/v1/credentials")
+		t.Setenv("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE")
+		t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
+		t.Setenv("AWS_SESSION_TOKEN", "session")
+
+		creds, err := client.getControllerPodCredentials(ctx, region, kube, nil)
+		if err != nil {
+			t.Errorf("Expected no error, got: %v", err)
+		}
+		if _, ok := creds.(*endpointcreds.Provider); !ok {
+			t.Errorf("Expected *endpointcreds.Provider even with static AWS_* env vars set, got: %T", creds)
 		}
 	})
 
